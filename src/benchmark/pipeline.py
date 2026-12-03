@@ -36,6 +36,10 @@ def run(target:str, command: str, **params):
             return bck.register_patient_death(**params)
         case "register_new_allergy":
             return bck.register_new_allergy(**params)
+        case "scenario" if target=="sqlserver":
+            return bck.run_scenario(**params)
+        case "prepare_samples" if target=="sqlserver":
+            return bck.prepare_samples()
         case _:
             raise ValueError(f"Not supported: {command}")
                     

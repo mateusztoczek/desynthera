@@ -234,6 +234,195 @@ BEGIN
     )
 
 
+_SQL = {
+    "C1": """INSERT INTO dbo.[PATIENTS]([PatientId],[BirthDate],[DeathDate],[SSN],[FirstName],[LastName],[Suffix],[MaritalStatus],[Race],[Gender],[Address],[City]) 
+VALUES ('00000000-0000-4000-8000-000000000001','1990-01-01',NULL,'999-00-0001','Jan','Testowy',NULL,'S','white','M','ul. Testowa 1','Krakow');""",
+
+    "C5": """
+INSERT INTO dbo.[CLAIMS_TRANSACTIONS]([ClaimTransactionId],[ClaimId],[PatientId],[EncounterId],[OrganizationId],[ProviderId],[ChargeId],[TransactionType],[Amount],[Method],[FromDate],[ToDate],[ProcedureCode],[Units],[UnitAmount],[DiagnosisRef1],[DiagnosisRef2],
+  [DiagnosisRef3],[DiagnosisRef4],[Payments],[Adjustments],[Transfers],[Outstanding],[TransferOutId],[TransferType],[Notes],[LineNote])
+SELECT ids.NewId,k.[ClaimId],k.[PatientId],k.[EncounterId],k.[OrganizationId],k.[ProviderId],k.[ChargeId],k.[TransactionType],k.[Amount],k.[Method],'2099-01-01',k.[ToDate],k.[ProcedureCode],k.[Units],k.[UnitAmount],k.[DiagnosisRef1],k.[DiagnosisRef2],
+ k.[DiagnosisRef3],k.[DiagnosisRef4],k.[Payments],k.[Adjustments],k.[Transfers],k.[Outstanding],k.[TransferOutId],k.[TransferType],k.[Notes],k.[LineNote]
+FROM dbo.[ztb_kopia_ct] k JOIN #ids_ct ids ON ids.SourceId=k.[ClaimTransactionId];
+""",
+
+    "R1": """SELECT pa.* FROM dbo.[PATIENTS] pa WHERE pa.[PatientId]=(SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);""",
+    "R4": """SELECT o.* FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=o.[ObservationId];""",
+
+    "R5": """SELECT ct.[TransactionType],COUNT_BIG(*) AS liczba,SUM(ct.[Amount]) AS kwota,SUM(ct.[Payments]) AS platnosci,SUM(ct.[Outstanding]) AS zaleglosci
+FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=ct.[PatientId] GROUP BY ct.[TransactionType] ORDER BY ct.[TransactionType];""",
+
+    "R6": """
+WITH pac AS (
+    SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr<=10
+),
+obs AS (
+    SELECT o.[EncounterId],COUNT_BIG(*) AS n FROM dbo.[OBSERVATIONS] o WHERE o.[PatientId] IN (SELECT [PatientId] FROM pac) GROUP BY o.[EncounterId]
+    ),
+cond AS (
+    SELECT c.[EncounterId],COUNT_BIG(*) AS n FROM dbo.[CONDITIONS] c WHERE c.[PatientId] IN (SELECT [PatientId] FROM pac) GROUP BY c.[EncounterId]
+),
+koszt AS (
+    SELECT cl.[EncounterId],SUM(ct.[Amount]) AS kwota FROM dbo.[CLAIMS] cl JOIN dbo.[CLAIMS_TRANSACTIONS] ct ON ct.[ClaimId]=cl.[ClaimId]
+    WHERE cl.[PatientId] IN (SELECT [PatientId] FROM pac) GROUP BY cl.[EncounterId]
+)
+SELECT pa.[PatientId],pa.[LastName], e.[StartDate],e.[Description],COALESCE(obs.n,0) AS obserwacje,COALESCE(cond.n,0) AS rozpoznania,koszt.kwota
+FROM pac
+JOIN dbo.[PATIENTS] pa ON pa.[PatientId]=pac.[PatientId]
+JOIN dbo.[ENCOUNTERS] e ON e.[PatientId]=pa.[PatientId]
+LEFT JOIN obs ON obs.[EncounterId]=e.[EncounterId]
+LEFT JOIN cond ON cond.[EncounterId]=e.[EncounterId]
+LEFT JOIN koszt ON koszt.[EncounterId]=e.[EncounterId]
+ORDER BY CONVERT(char(36),pa.[PatientId]) COLLATE Latin1_General_100_BIN2,e.[StartDate];
+""",
+
+    "U1": """UPDATE pa SET pa.[Address]=pa.[Address]+' /m. 1' FROM dbo.[PATIENTS] pa WHERE pa.[PatientId]=( SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);""",
+    "U5": """UPDATE ct SET ct.[Units]=ct.[Units]+1 FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=ct.[PatientId];""",
+    "U6": """UPDATE o SET o.[Value]=o.[Value] FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=o.[ObservationId];""",
+    "D1": """DELETE a FROM dbo.[ALLERGIES] a WHERE a.[AllergiesId]=(SELECT [AllergiesId] FROM dbo.[ztb_kopia_alg]);""",
+    "D5": """DELETE ct FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=ct.[PatientId];""",
+
+    "Z1": """
+BEGIN TRAN;
+
+INSERT INTO dbo.[PATIENTS]([PatientId],[BirthDate],[DeathDate],[SSN],[FirstName],[LastName],[Suffix],[MaritalStatus],[Race],[Gender],[Address],[City])
+VALUES ('00000000-0000-4000-8000-000000000002','1985-05-05',NULL,'999-00-0002','Anna','Przyjeta',NULL,'M','white','F','ul. Szpitalna 2','Krakow');
+
+INSERT INTO dbo.[ENCOUNTERS]([EncounterId],[PatientId],[StartDate],[EndDate],[OrganizationId],[ProviderId],[PayerId],[Code],[Description],[EncounterClass],[Base_Encounter_Cost],[Total_Claim_Cost],[Payer_Coverage],[ReasonCode],[ReasonDescription])
+SELECT '00000000-0000-4000-8000-000000000102','00000000-0000-4000-8000-000000000002','2099-01-01 08:00:00','2099-01-01 08:30:00', w.[OrganizationId],w.[ProviderId],w.[PayerId],'185349003','Encounter for check up (procedure)','ambulatory',136.80,136.80,0,NULL,NULL FROM dbo.[ztb_wzorzec] w;
+
+INSERT INTO dbo.[OBSERVATIONS]
+ ([ObservationId],[PatientId],[EncounterId],[ObservationDate],
+  [Category],[Code],[Description],[Value],[Units],[Type])
+SELECT ids.NewId,
+       '00000000-0000-4000-8000-000000000002',
+       '00000000-0000-4000-8000-000000000102',
+       '2099-01-01 08:10:00',
+       k.[Category],k.[Code],k.[Description],
+       k.[Value],k.[Units],k.[Type]
+FROM dbo.[ztb_kopia_obs] k
+JOIN dbo.[ztb_probka_obs] p
+    ON p.[ObservationId]=k.[ObservationId]
+JOIN #ids_z1 ids
+    ON ids.Entity='ObservationId' AND ids.nr=p.nr
+WHERE p.nr<=10;
+
+INSERT INTO dbo.[CONDITIONS]([ConditionId],[PatientId],[EncounterId],[StartDate],[EndDate],[System],[Code],[Description])
+SELECT ids.NewId,'00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000102','2099-01-01',NULL,'SNOMED-CT',v.Code,v.Description
+FROM (VALUES (1,'59621000','Essential hypertension (disorder)'), (2,'44054006','Diabetes mellitus type 2 (disorder)')) v(nr,Code,Description) JOIN #ids_z1 ids ON ids.Entity='ConditionId' AND ids.nr=v.nr;
+
+INSERT INTO dbo.[PROCEDURES]([ProcedureId],[PatientId],[EncounterId],[StartDate],[EndDate],[System],[Code],[Description],[Base_Cost],[ReasonCode],[ReasonDescription])
+SELECT ids.NewId,'00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000102', '2099-01-01 08:15:00','2099-01-01 08:20:00','SNOMED-CT','430193006','Medication reconciliation (procedure)',463.04,NULL,NULL
+FROM #ids_z1 ids WHERE ids.Entity='ProcedureId' AND ids.nr=1;
+
+INSERT INTO dbo.[MEDICATIONS]([MedicationId],[PatientId],[EncounterId],[PayerId],[StartDate],[EndDate],[Code],[Description],[Base_Cost],[Payer_Coverage],[Dispenses],[TotalCost],[ReasonCode],[ReasonDescription])
+SELECT ids.NewId,'00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000102',w.[PayerId],'2099-01-01 08:25:00',NULL,'314076','lisinopril 10 MG Oral Tablet',12.50,0,1,12.50,'59621000','Essential hypertension (disorder)'
+FROM dbo.[ztb_wzorzec] w JOIN #ids_z1 ids ON ids.Entity='MedicationId' AND ids.nr=1;
+
+INSERT INTO dbo.[CLAIMS]([ClaimId],[PatientId],[ProviderId],[EncounterId],[PrimaryPayerId],[SecondaryPayerId],[CurrentIllnessDate],[ServiceDate],[Diagnosis1],[Diagnosis2],[Status1],[StatusP],[Outstanding1],[OutstandingP],[LastBilledDate1],[LastBilledDateP])
+SELECT '00000000-0000-4000-8000-000000000202','00000000-0000-4000-8000-000000000002',w.[ProviderId],'00000000-0000-4000-8000-000000000102',w.[PayerId],NULL,'2099-01-01 08:00:00','2099-01-01 08:00:00','59621000','44054006','BILLED','BILLED',612.34,612.34,'2099-01-01 08:30:00','2099-01-01 08:30:00'
+FROM dbo.[ztb_wzorzec] w;
+
+INSERT INTO dbo.[CLAIMS_TRANSACTIONS]([ClaimTransactionId],[ClaimId],[PatientId],[EncounterId],[OrganizationId],[ProviderId],[ChargeId],[TransactionType],[Amount],[Method],[FromDate],[ToDate],[ProcedureCode],
+  [Units],[UnitAmount],[DiagnosisRef1],[Payments],[Adjustments],[Transfers],[Outstanding],[Notes])
+SELECT ids.NewId,'00000000-0000-4000-8000-000000000202','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000102',w.[OrganizationId],w.[ProviderId],
+       v.charge,'CHARGE',v.kwota,NULL,'2099-01-01 08:00:00','2099-01-01 08:30:00',v.kod,1,v.kwota,1,0,0,0,v.kwota,v.opis
+FROM dbo.[ztb_wzorzec] w
+CROSS JOIN (
+    VALUES(1,CAST(136.80 AS decimal(18,2)), '185349003','Encounter for check up (procedure)'), (2,CAST(463.04 AS decimal(18,2)), '430193006','Medication reconciliation (procedure)'),(3,CAST(12.50 AS decimal(18,2)),'314076','lisinopril 10 MG Oral Tablet')
+) v(charge,kwota,kod,opis)
+JOIN #ids_z1 ids ON ids.Entity='ClaimTransactionId' AND ids.nr=v.charge;
+
+COMMIT TRAN;
+""",
+
+    "Z2": """
+BEGIN TRAN;
+
+INSERT INTO dbo.[CLAIMS_TRANSACTIONS]([ClaimTransactionId],[ClaimId],[PatientId],[EncounterId],[OrganizationId],[ProviderId],[ChargeId],[TransactionType],[Amount],[Method],[FromDate],[ToDate],[ProcedureCode],[Units],[UnitAmount],[DiagnosisRef1],
+  [Payments],[Adjustments],[Transfers],[Outstanding],[Notes])
+SELECT ids.NewId,ct.[ClaimId],ct.[PatientId],ct.[EncounterId],ct.[OrganizationId],ct.[ProviderId],ct.[ChargeId],'PAYMENT',NULL,'ECHECK','2099-01-01','2099-01-01',ct.[ProcedureCode],ct.[Units],ct.[UnitAmount], ct.[DiagnosisRef1],ct.[Amount],0,0,0,'Z2 doplata'
+FROM dbo.[CLAIMS_TRANSACTIONS] ct
+JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=ct.[PatientId]
+JOIN #ids_z2 ids ON ids.SourceId=ct.[ClaimTransactionId]
+WHERE p.nr<=10 AND ct.[TransactionType]='CHARGE';
+
+UPDATE c SET c.[StatusP]='CLOSED', c.[OutstandingP]=0, c.[LastBilledDateP]='2099-01-01' FROM dbo.[CLAIMS] c JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=c.[PatientId] WHERE p.nr<=10;
+UPDATE e SET e.[Payer_Coverage]=e.[Total_Claim_Cost] FROM dbo.[ENCOUNTERS] e JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=e.[PatientId] WHERE p.nr<=10;
+
+COMMIT TRAN;
+""",
+
+    "Z3": """
+BEGIN TRAN;
+UPDATE c SET c.[EndDate]='2099-01-01' FROM dbo.[CONDITIONS] c JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=c.[PatientId] WHERE p.nr<=10 AND c.[EndDate] IS NULL;
+UPDATE o SET o.[Value]=o.[Value]+'1' FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=o.[PatientId] WHERE p.nr<=10 AND o.[Code]='8302-2';
+DELETE pr FROM dbo.[PROCEDURES] pr JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=pr.[PatientId] WHERE p.nr<=10 AND pr.[Code]='430193006';
+COMMIT TRAN;
+""",
+
+    "Z4": """
+BEGIN TRAN;
+DELETE FROM dbo.[CLAIMS_TRANSACTIONS] WHERE [PatientId]=(SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);
+DELETE FROM dbo.[CLAIMS] WHERE [PatientId]=(SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);
+DELETE FROM dbo.[MEDICATIONS] WHERE [PatientId]=(SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);
+DELETE FROM dbo.[PROCEDURES] WHERE [PatientId]=(SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);
+DELETE FROM dbo.[OBSERVATIONS] WHERE [PatientId]=(SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);
+DELETE FROM dbo.[CONDITIONS] WHERE [PatientId]=(SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);
+DELETE FROM dbo.[ALLERGIES] WHERE [PatientId]=(SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);
+DELETE FROM dbo.[ENCOUNTERS] WHERE [PatientId]=(SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);
+DELETE FROM dbo.[PATIENTS] WHERE [PatientId]=(SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);
+COMMIT TRAN;
+""",
+}
+
+
+_RESTORE = {
+    "C1": """DELETE FROM dbo.[PATIENTS] WHERE [PatientId]='00000000-0000-4000-8000-000000000001';""",
+    "C2": """DELETE o FROM dbo.[OBSERVATIONS] o JOIN #ids_obs ids ON ids.NewId=o.[ObservationId];""",
+    "C5": """DELETE ct FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN #ids_ct ids ON ids.NewId=ct.[ClaimTransactionId];""",
+    "U1": """UPDATE pa SET pa.[Address]=k.[Address] FROM dbo.[PATIENTS] pa JOIN dbo.[ztb_kopia_pac] k ON k.[PatientId]=pa.[PatientId];""",
+    "U2": """UPDATE o SET o.[Value]=k.[Value] FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_kopia_obs] k ON k.[ObservationId]=o.[ObservationId];""",
+    "U5": """UPDATE ct SET ct.[Units]=k.[Units] FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN dbo.[ztb_kopia_ct] k ON k.[ClaimTransactionId]=ct.[ClaimTransactionId];""",
+    "D1": """INSERT INTO dbo.[ALLERGIES] SELECT k.* FROM dbo.[ztb_kopia_alg] k WHERE NOT EXISTS ( SELECT 1 FROM dbo.[ALLERGIES] a WHERE a.[AllergiesId]=k.[AllergiesId]);""",
+    "D2": """INSERT INTO dbo.[OBSERVATIONS] SELECT k.* FROM dbo.[ztb_kopia_obs] k WHERE NOT EXISTS ( SELECT 1 FROM dbo.[OBSERVATIONS] o WHERE o.[ObservationId]=k.[ObservationId]);""",
+    "D5": """INSERT INTO dbo.[CLAIMS_TRANSACTIONS] SELECT k.* FROM dbo.[ztb_kopia_ct] k WHERE NOT EXISTS (SELECT 1 FROM dbo.[CLAIMS_TRANSACTIONS] ct WHERE ct.[ClaimTransactionId]=k.[ClaimTransactionId]);""",
+
+    "Z1": """
+BEGIN TRAN;
+DELETE FROM dbo.[CLAIMS_TRANSACTIONS] WHERE [PatientId]='00000000-0000-4000-8000-000000000002';
+DELETE FROM dbo.[CLAIMS] WHERE [PatientId]='00000000-0000-4000-8000-000000000002';
+DELETE FROM dbo.[MEDICATIONS] WHERE [PatientId]='00000000-0000-4000-8000-000000000002';
+DELETE FROM dbo.[PROCEDURES] WHERE [PatientId]='00000000-0000-4000-8000-000000000002';
+DELETE FROM dbo.[CONDITIONS] WHERE [PatientId]='00000000-0000-4000-8000-000000000002';
+DELETE FROM dbo.[OBSERVATIONS] WHERE [PatientId]='00000000-0000-4000-8000-000000000002';
+DELETE FROM dbo.[ENCOUNTERS] WHERE [PatientId]='00000000-0000-4000-8000-000000000002';
+DELETE FROM dbo.[PATIENTS] WHERE [PatientId]='00000000-0000-4000-8000-000000000002';
+COMMIT TRAN;
+""",
+
+    "Z2": """
+BEGIN TRAN;
+
+DELETE ct FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN #ids_z2 ids ON ids.NewId=ct.[ClaimTransactionId];
+UPDATE c SET c.[StatusP]=k.[StatusP],c.[OutstandingP]=k.[OutstandingP],c.[LastBilledDateP]=k.[LastBilledDateP] FROM dbo.[CLAIMS] c JOIN dbo.[ztb_kopia_z2_claims] k ON k.[ClaimId]=c.[ClaimId];
+UPDATE e SET e.[Payer_Coverage]=k.[Payer_Coverage] FROM dbo.[ENCOUNTERS] e JOIN dbo.[ztb_kopia_z2_enc] k ON k.[EncounterId]=e.[EncounterId];
+
+COMMIT TRAN;
+""",
+
+    "Z3": """
+BEGIN TRAN;
+
+UPDATE c SET c.[EndDate]=NULL FROM dbo.[CONDITIONS] c JOIN dbo.[ztb_kopia_z3_cond] k ON k.[ConditionId]=c.[ConditionId];
+UPDATE o SET o.[Value]=k.[Value] FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_kopia_z3_obs] k ON k.[ObservationId]=o.[ObservationId];
+INSERT INTO dbo.[PROCEDURES] SELECT k.* FROM dbo.[ztb_kopia_z3_proc] k WHERE NOT EXISTS ( SELECT 1 FROM dbo.[PROCEDURES] pr WHERE pr.[ProcedureId]=k.[ProcedureId]);
+
+COMMIT TRAN;
+""",
+}
+
+
 _RESTORE.update({s: _RESTORE["C2"] for s in ("C3", "C4", "C6")})
 _RESTORE.update({s: _RESTORE["U2"] for s in ("U3", "U4")})
 _RESTORE.update({s: _RESTORE["D2"] for s in ("D3", "D4", "D6")})
