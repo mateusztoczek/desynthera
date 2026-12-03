@@ -20,7 +20,7 @@ SELECT ids.NewId,k.[PatientId],k.[EncounterId],'2099-01-01',k.[Category],k.[Code
 """
 
 _OBS_UPDATE = """
-UPDATE o SET o.[Value]=o.[Value]+'1' FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=o.[ObservationId] WHERE p.nr BETWEEN @lo AND @hi;
+UPDATE o SET [Value]=o.[Value]+'1' FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=o.[ObservationId] WHERE p.nr BETWEEN @lo AND @hi;
 """
 
 _OBS_DELETE = """
@@ -276,9 +276,9 @@ LEFT JOIN koszt ON koszt.[EncounterId]=e.[EncounterId]
 ORDER BY CONVERT(char(36),pa.[PatientId]) COLLATE Latin1_General_100_BIN2,e.[StartDate];
 """,
 
-    "U1": """UPDATE pa SET pa.[Address]=pa.[Address]+' /m. 1' FROM dbo.[PATIENTS] pa WHERE pa.[PatientId]=( SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);""",
-    "U5": """UPDATE ct SET ct.[Units]=ct.[Units]+1 FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=ct.[PatientId];""",
-    "U6": """UPDATE o SET o.[Value]=o.[Value] FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=o.[ObservationId];""",
+    "U1": """UPDATE pa SET [Address]=pa.[Address]+' /m. 1' FROM dbo.[PATIENTS] pa WHERE pa.[PatientId]=( SELECT [PatientId] FROM dbo.[ztb_probka_pac] WHERE nr=1);""",
+    "U5": """UPDATE ct SET [Units]=ct.[Units]+1 FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=ct.[PatientId];""",
+    "U6": """UPDATE o SET [Value]=o.[Value] FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=o.[ObservationId];""",
     "D1": """DELETE a FROM dbo.[ALLERGIES] a WHERE a.[AllergiesId]=(SELECT [AllergiesId] FROM dbo.[ztb_kopia_alg]);""",
     "D5": """DELETE ct FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=ct.[PatientId];""",
 
@@ -347,16 +347,16 @@ JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=ct.[PatientId]
 JOIN #ids_z2 ids ON ids.SourceId=ct.[ClaimTransactionId]
 WHERE p.nr<=10 AND ct.[TransactionType]='CHARGE';
 
-UPDATE c SET c.[StatusP]='CLOSED', c.[OutstandingP]=0, c.[LastBilledDateP]='2099-01-01' FROM dbo.[CLAIMS] c JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=c.[PatientId] WHERE p.nr<=10;
-UPDATE e SET e.[Payer_Coverage]=e.[Total_Claim_Cost] FROM dbo.[ENCOUNTERS] e JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=e.[PatientId] WHERE p.nr<=10;
+UPDATE c SET [StatusP]='CLOSED', [OutstandingP]=0, [LastBilledDateP]='2099-01-01' FROM dbo.[CLAIMS] c JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=c.[PatientId] WHERE p.nr<=10;
+UPDATE e SET [Payer_Coverage]=e.[Total_Claim_Cost] FROM dbo.[ENCOUNTERS] e JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=e.[PatientId] WHERE p.nr<=10;
 
 COMMIT TRAN;
 """,
 
     "Z3": """
 BEGIN TRAN;
-UPDATE c SET c.[EndDate]='2099-01-01' FROM dbo.[CONDITIONS] c JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=c.[PatientId] WHERE p.nr<=10 AND c.[EndDate] IS NULL;
-UPDATE o SET o.[Value]=o.[Value]+'1' FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=o.[PatientId] WHERE p.nr<=10 AND o.[Code]='8302-2';
+UPDATE c SET [EndDate]='2099-01-01' FROM dbo.[CONDITIONS] c JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=c.[PatientId] WHERE p.nr<=10 AND c.[EndDate] IS NULL;
+UPDATE o SET [Value]=o.[Value]+'1' FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=o.[PatientId] WHERE p.nr<=10 AND o.[Code]='8302-2';
 DELETE pr FROM dbo.[PROCEDURES] pr JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=pr.[PatientId] WHERE p.nr<=10 AND pr.[Code]='430193006';
 COMMIT TRAN;
 """,
@@ -381,9 +381,9 @@ _RESTORE = {
     "C1": """DELETE FROM dbo.[PATIENTS] WHERE [PatientId]='00000000-0000-4000-8000-000000000001';""",
     "C2": """DELETE o FROM dbo.[OBSERVATIONS] o JOIN #ids_obs ids ON ids.NewId=o.[ObservationId];""",
     "C5": """DELETE ct FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN #ids_ct ids ON ids.NewId=ct.[ClaimTransactionId];""",
-    "U1": """UPDATE pa SET pa.[Address]=k.[Address] FROM dbo.[PATIENTS] pa JOIN dbo.[ztb_kopia_pac] k ON k.[PatientId]=pa.[PatientId];""",
-    "U2": """UPDATE o SET o.[Value]=k.[Value] FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_kopia_obs] k ON k.[ObservationId]=o.[ObservationId];""",
-    "U5": """UPDATE ct SET ct.[Units]=k.[Units] FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN dbo.[ztb_kopia_ct] k ON k.[ClaimTransactionId]=ct.[ClaimTransactionId];""",
+    "U1": """UPDATE pa SET [Address]=k.[Address] FROM dbo.[PATIENTS] pa JOIN dbo.[ztb_kopia_pac] k ON k.[PatientId]=pa.[PatientId];""",
+    "U2": """UPDATE o SET [Value]=k.[Value] FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_kopia_obs] k ON k.[ObservationId]=o.[ObservationId];""",
+    "U5": """UPDATE ct SET [Units]=k.[Units] FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN dbo.[ztb_kopia_ct] k ON k.[ClaimTransactionId]=ct.[ClaimTransactionId];""",
     "D1": """INSERT INTO dbo.[ALLERGIES] SELECT k.* FROM dbo.[ztb_kopia_alg] k WHERE NOT EXISTS ( SELECT 1 FROM dbo.[ALLERGIES] a WHERE a.[AllergiesId]=k.[AllergiesId]);""",
     "D2": """INSERT INTO dbo.[OBSERVATIONS] SELECT k.* FROM dbo.[ztb_kopia_obs] k WHERE NOT EXISTS ( SELECT 1 FROM dbo.[OBSERVATIONS] o WHERE o.[ObservationId]=k.[ObservationId]);""",
     "D5": """INSERT INTO dbo.[CLAIMS_TRANSACTIONS] SELECT k.* FROM dbo.[ztb_kopia_ct] k WHERE NOT EXISTS (SELECT 1 FROM dbo.[CLAIMS_TRANSACTIONS] ct WHERE ct.[ClaimTransactionId]=k.[ClaimTransactionId]);""",
@@ -405,8 +405,8 @@ COMMIT TRAN;
 BEGIN TRAN;
 
 DELETE ct FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN #ids_z2 ids ON ids.NewId=ct.[ClaimTransactionId];
-UPDATE c SET c.[StatusP]=k.[StatusP],c.[OutstandingP]=k.[OutstandingP],c.[LastBilledDateP]=k.[LastBilledDateP] FROM dbo.[CLAIMS] c JOIN dbo.[ztb_kopia_z2_claims] k ON k.[ClaimId]=c.[ClaimId];
-UPDATE e SET e.[Payer_Coverage]=k.[Payer_Coverage] FROM dbo.[ENCOUNTERS] e JOIN dbo.[ztb_kopia_z2_enc] k ON k.[EncounterId]=e.[EncounterId];
+UPDATE c SET [StatusP]=k.[StatusP],[OutstandingP]=k.[OutstandingP],[LastBilledDateP]=k.[LastBilledDateP] FROM dbo.[CLAIMS] c JOIN dbo.[ztb_kopia_z2_claims] k ON k.[ClaimId]=c.[ClaimId];
+UPDATE e SET [Payer_Coverage]=k.[Payer_Coverage] FROM dbo.[ENCOUNTERS] e JOIN dbo.[ztb_kopia_z2_enc] k ON k.[EncounterId]=e.[EncounterId];
 
 COMMIT TRAN;
 """,
@@ -414,8 +414,8 @@ COMMIT TRAN;
     "Z3": """
 BEGIN TRAN;
 
-UPDATE c SET c.[EndDate]=NULL FROM dbo.[CONDITIONS] c JOIN dbo.[ztb_kopia_z3_cond] k ON k.[ConditionId]=c.[ConditionId];
-UPDATE o SET o.[Value]=k.[Value] FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_kopia_z3_obs] k ON k.[ObservationId]=o.[ObservationId];
+UPDATE c SET [EndDate]=NULL FROM dbo.[CONDITIONS] c JOIN dbo.[ztb_kopia_z3_cond] k ON k.[ConditionId]=c.[ConditionId];
+UPDATE o SET [Value]=k.[Value] FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_kopia_z3_obs] k ON k.[ObservationId]=o.[ObservationId];
 INSERT INTO dbo.[PROCEDURES] SELECT k.* FROM dbo.[ztb_kopia_z3_proc] k WHERE NOT EXISTS ( SELECT 1 FROM dbo.[PROCEDURES] pr WHERE pr.[ProcedureId]=k.[ProcedureId]);
 
 COMMIT TRAN;
