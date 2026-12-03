@@ -14,6 +14,15 @@ def run(target:str, command: str, **params):
     match target:
         case "sqlserver":
             from benchmark.database import sqlserver
+
+            if command=="scenario":
+                return sqlserver.run_scenario(**params)
+            if command=="prepare_samples":
+                return sqlserver.prepare_samples()
+            if command=="idx_on":
+                return sqlserver.idx_on()
+            if command=="idx_off":
+                return sqlserver.idx_off()
             bck=sqlserver
         case "postgres" | "postgress":
             if command=="measure":
@@ -36,14 +45,6 @@ def run(target:str, command: str, **params):
             return bck.register_patient_death(**params)
         case "register_new_allergy":
             return bck.register_new_allergy(**params)
-        case "scenario" if target=="sqlserver":
-            return bck.run_scenario(**params)
-        case "prepare_samples" if target=="sqlserver":
-            return bck.prepare_samples()
-        case "idx_on" if target=="sqlserver":
-            return bck.idx_on()
-        case "idx_off" if target=="sqlserver":
-            return bck.idx_off()
         case _:
             raise ValueError(f"Not supported: {command}")
                     
