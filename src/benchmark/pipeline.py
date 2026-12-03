@@ -40,6 +40,10 @@ def run(target:str, command: str, **params):
             return bck.run_scenario(**params)
         case "prepare_samples" if target=="sqlserver":
             return bck.prepare_samples()
+        case "idx_on" if target=="sqlserver":
+            return bck.idx_on()
+        case "idx_off" if target=="sqlserver":
+            return bck.idx_off()
         case _:
             raise ValueError(f"Not supported: {command}")
                     

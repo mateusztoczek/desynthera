@@ -492,6 +492,42 @@ def _consume_sql(cur, sql):
     return resp
 
 
+def idx_on():
+    with pyodbc.connect(os.environ["SQLSERVER_CONNECTION"], autocommit=False) as conn:
+        cur=conn.cursor()
+        try:
+            created = 0
+            for t,c in SQLSERVER_IDXS:
+                c_name= f"IX_{t}_{c}"
+                c_exists= cur.execute("SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(?) AND name=?",f"dbo.{t}", c_name).fetchone()
+                if c_exists is None:
+                    cur.execute(f"CREATE NONCLUSTERED INDEX [{c_name}] ON dbo.[{t}] ([{c}])")
+                    created += 1
+            conn.commit()
+            return created
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cur.close()
+
+
+def idx_off():
+    with pyodbc.connect(os.environ["SQLSERVER_CONNECTION"], autocommit=False) as conn:
+        cur=conn.cursor()
+        try:
+            for t, c in SQLSERVER_IDXS:
+                c_name = f"IX_{t}_{c}"
+                cur.execute(f"DROP INDEX IF EXISTS [{c_name}] ON dbo.[{t}]")
+            conn.commit()
+            return len(SQLSERVER_IDXS)
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cur.close()
+
+
 def run_scenario(scenario:str, action: str="both"):
     code=scenario.strip().upper()
     if code not in _VALID:raise ValueError(f"unknown: {code}")
