@@ -3,6 +3,7 @@ import os
 import uuid
 from decimal import Decimal
 from datetime import datetime
+from etl.transformation import p_generate_uuid
 
 
 SQLSERVER_SAMPLES= ('ztb_probka_pac', 'ztb_probka_obs', 'ztb_kopia_obs', 'ztb_kopia_ct','ztb_kopia_pac', 'ztb_kopia_alg', 'ztb_wzorzec','ztb_kopia_z2_claims','ztb_kopia_z2_enc','ztb_kopia_z3_cond', 'ztb_kopia_z3_proc', 'ztb_kopia_z3_obs','ztb_kopia_z4_pat', 
@@ -12,6 +13,27 @@ SQLSERVER_SAMPLES= ('ztb_probka_pac', 'ztb_probka_obs', 'ztb_kopia_obs', 'ztb_ko
 SQLSERVER_IDXS= (('ENCOUNTERS','PatientId'), ('ALLERGIES','PatientId'), ('ALLERGIES','EncounterId'),('CONDITIONS','PatientId'), ('CONDITIONS','EncounterId'),('OBSERVATIONS','PatientId'), ('OBSERVATIONS','EncounterId'), ('OBSERVATIONS','Code'),('PROCEDURES','PatientId'), ('PROCEDURES','EncounterId'),
     ('MEDICATIONS','PatientId'), ('MEDICATIONS','EncounterId'),('CLAIMS','PatientId'), ('CLAIMS','EncounterId'),('CLAIMS_TRANSACTIONS','ClaimId'), ('CLAIMS_TRANSACTIONS','PatientId'),('CLAIMS_TRANSACTIONS','EncounterId')
 )
+
+_OBS_INSERT = """
+INSERT INTO dbo.[OBSERVATIONS]([ObservationId],[PatientId],[EncounterId],[ObservationDate],[Category],[Code],[Description],[Value],[Units],[Type])
+SELECT ids.NewId,k.[PatientId],k.[EncounterId],'2099-01-01',k.[Category],k.[Code],k.[Description],k.[Value],k.[Units],k.[Type] FROM dbo.[ztb_kopia_obs] k JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=k.[ObservationId] JOIN #ids_obs ids ON ids.nr=p.nr WHERE p.nr BETWEEN @lo AND @hi;
+"""
+
+_OBS_UPDATE = """
+UPDATE o SET o.[Value]=o.[Value]+'1' FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=o.[ObservationId] WHERE p.nr BETWEEN @lo AND @hi;
+"""
+
+_OBS_DELETE = """
+DELETE o FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=o.[ObservationId] WHERE p.nr BETWEEN @lo AND @hi;
+"""
+
+_OBS_READ = """
+SELECT @v=o.[Value] FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=o.[ObservationId] WHERE p.nr=@lo;
+"""
+
+_OBS_SUM = """
+SELECT @s=SUM(CAST(LEN(o.[Value]) AS bigint)) FROM dbo.[OBSERVATIONS] o JOIN dbo.[ztb_probka_obs] p ON p.[ObservationId]=o.[ObservationId] WHERE p.nr BETWEEN @lo AND @hi;
+"""
 
 
 def fix_observation(observation_id:str , next_val: str):
@@ -190,3 +212,122 @@ def prepare_samples():
             raise
         finally:
             cur.close()
+
+
+def _obs_batch(code):
+    body= {"C2": _OBS_INSERT, "C3":_OBS_INSERT,"C4": _OBS_INSERT,"C6": _OBS_INSERT,"R2":_OBS_READ,"R3": _OBS_SUM,"U2": _OBS_UPDATE,"U3": _OBS_UPDATE,
+        "U4": _OBS_UPDATE,"D2": _OBS_DELETE, "D3":_OBS_DELETE,"D4": _OBS_DELETE, "D6": _OBS_DELETE,
+    }[code]
+
+    if code in ("C4","U4","D4"):return ("DECLARE @lo int=1,@hi int=1000; BEGIN TRAN;\n"+ body +"COMMIT TRAN;")
+    count=10 if code in ("C3","R3","U3","D3") else 1000
+    batch=100 if count==10 else 1
+    header =("DECLARE @v nvarchar(max);\n" if code=="R2" else"DECLARE @s bigint;\n" if code=="R3" else "")
+    per_step= code not in ("C6","D6")
+
+    return (header+ "DECLARE @i int=0,@lo int,@hi int;\n"+ ("" if per_step else "BEGIN TRAN;\n")+ f"""WHILE @i < {count}
+BEGIN
+    SET @lo= @i *{batch}+1;
+    SET @hi= @lo +{batch}- 1;
+"""
+        + ("    BEGIN TRAN;\n" if per_step else "")+body+ ("    COMMIT TRAN;\n" if per_step else "")+ "    SET @i=@i+1;\nEND;\n"+ ("" if per_step else "COMMIT TRAN;")
+    )
+
+
+_RESTORE.update({s: _RESTORE["C2"] for s in ("C3", "C4", "C6")})
+_RESTORE.update({s: _RESTORE["U2"] for s in ("U3", "U4")})
+_RESTORE.update({s: _RESTORE["D2"] for s in ("D3", "D4", "D6")})
+
+_Z4_TABLES = (
+    ("PATIENTS", "ztb_kopia_z4_pat", "PatientId"),("ENCOUNTERS", "ztb_kopia_z4_enc", "EncounterId"),("ALLERGIES", "ztb_kopia_z4_alg", "AllergiesId"),("CONDITIONS", "ztb_kopia_z4_cond", "ConditionId"),
+    ("OBSERVATIONS", "ztb_kopia_z4_obs", "ObservationId"),("PROCEDURES", "ztb_kopia_z4_proc", "ProcedureId"),
+    ("MEDICATIONS", "ztb_kopia_z4_med", "MedicationId"),
+    ("CLAIMS", "ztb_kopia_z4_claims", "ClaimId"),
+    ("CLAIMS_TRANSACTIONS", "ztb_kopia_z4_ct", "ClaimTransactionId"),
+)
+
+_RESTORE["Z4"] = ("BEGIN TRAN;\n"+"\n".join(f"""INSERT INTO dbo.[{table}] SELECT k.* FROM dbo.[{source}] k WHERE NOT EXISTS (SELECT 1 FROM dbo.[{table}] t WHERE t.[{pk}]=k.[{pk}]);""" for table, source, pk in _Z4_TABLES)+ "\nCOMMIT TRAN;")
+_VALID = set(_SQL) | {f"{category}{i}" for category in "CRUD" for i in range(1, 7)}
+
+
+def _prepare_uuid_ids(cur, code):
+    if code in ("C2","C3", "C4","C6"):
+        numbers=[int(r[0])for r in cur.execute("SELECT nr FROM dbo.[ztb_probka_obs] ORDER BY nr").fetchall()]
+        if numbers != list(range(1, 1001)):raise ValueError("ztb_probka_obs musi miec 1000 obserwacji (nr=1..1000)")
+        cur.execute("""CREATE TABLE #ids_obs (nr int PRIMARY KEY, NewId uniqueidentifier NOT NULL UNIQUE);""")
+        cur.executemany("INSERT INTO #ids_obs (nr,NewId) VALUES (?,?)",[(nr,p_generate_uuid("benchmark:create-observations","ObservationId",nr-1,),)for nr in numbers])
+
+    if code in ("C5", "Z2"):
+        table = "#ids_ct" if code == "C5" else "#ids_z2"
+        if code== "C5":
+            sql= """SELECT [ClaimTransactionId] FROM dbo.[ztb_kopia_ct] ORDER BY CONVERT(char(36),[ClaimTransactionId]) COLLATE Latin1_General_100_BIN2;"""
+            source= "benchmark:C5"
+        else:
+            sql="""SELECT ct.[ClaimTransactionId] FROM dbo.[CLAIMS_TRANSACTIONS] ct JOIN dbo.[ztb_probka_pac] p ON p.[PatientId]=ct.[PatientId]
+            WHERE p.nr<=10 AND ct.[TransactionType]='CHARGE' ORDER BY CONVERT(char(36),ct.[ClaimTransactionId]) COLLATE Latin1_General_100_BIN2;"""
+            source = "benchmark:Z2"
+
+        ids=[str(r[0]) for r in cur.execute(sql).fetchall()]
+        cur.execute(f"""CREATE TABLE {table} (SourceId uniqueidentifier PRIMARY KEY, NewId uniqueidentifier NOT NULL UNIQUE);""")
+        if ids: cur.executemany(f"INSERT INTO {table} (SourceId,NewId) VALUES (?,?)",[(source_id,p_generate_uuid(source,"ClaimTransactionId",i,),) for i, source_id in enumerate(ids)],)
+
+    if code == "Z1":
+        cur.execute("""CREATE TABLE #ids_z1 (Entity varchar(40) NOT NULL,nr int NOT NULL, NewId uniqueidentifier NOT NULL UNIQUE, PRIMARY KEY (Entity,nr));""")
+        rows = []
+
+        for f, c in (("ObservationId",10),("ConditionId",2),("ProcedureId",1),("MedicationId",1),("ClaimTransactionId",3),):
+            rows.extend((f,i+1,p_generate_uuid("benchmark:Z1", f, i),)for i in range(c))
+
+        cur.executemany("INSERT INTO #ids_z1 VALUES (?,?,?)",rows,)
+        response=cur.execute("SELECT COUNT_BIG(*) FROM dbo.[ztb_wzorzec]").fetchone()
+        if response is None or response[0]!=1: raise ValueError("ztb_wzorzec musi zawierac dokladnie jeden wiersz")
+
+
+def _scenario_sql(c_name):
+    if c_name in ("C2","C3","C4", "C6","R2","R3","U2","U3","U4","D2","D3", "D4","D6",): return _obs_batch(c_name)
+    return _SQL[c_name]
+
+
+def _restore_sql(c_name):
+    if c_name.startswith("R") or c_name== "U6": return None
+    return _RESTORE[c_name]
+
+
+def _consume_sql(cur, sql):
+    cur.execute(sql)
+    resp = 0
+    while True:
+        if cur.description is not None: resp+= len(cur.fetchall())
+        if not cur.nextset(): break
+
+    return resp
+
+
+def run_scenario(scenario:str, action: str="both"):
+    code=scenario.strip().upper()
+    if code not in _VALID:raise ValueError(f"unknown: {code}")
+    if action not in ("run","restore", "both"): raise ValueError("action must be run, restore or both")
+
+    conn = pyodbc.connect(os.environ["SQLSERVER_CONNECTION"],autocommit=True,)
+    try:
+        cur = conn.cursor()
+        try:
+            cur.execute("SET NOCOUNT ON; SET XACT_ABORT ON;")
+            _prepare_uuid_ids(cur, code)
+            returned = 0
+            if action in ("run", "both"):returned = _consume_sql(cur,_scenario_sql(code))
+            if action in ("restore", "both"):
+                sql= _restore_sql(code)
+                if sql is not None:_consume_sql(cur, sql)
+            return {"scenario": code,"action": action,"returned_rows": returned}
+
+        except Exception:
+            try:
+                cur.execute("IF @@TRANCOUNT > 0 ROLLBACK TRAN;")
+            except pyodbc.Error: pass
+            raise
+        finally:
+            cur.close()
+
+    finally:
+        conn.close()
