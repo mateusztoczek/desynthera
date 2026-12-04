@@ -122,3 +122,52 @@ def register_new_allergy(patient_id: str,encounter_id:str, a_code:str, a_descr:s
             raise
         finally:
             cur.close()
+
+
+def _sql_dir():
+    from pathlib import Path
+    return Path(__file__).resolve().parents[3]/"sql"/"postgres"
+
+
+def _statements(text: str):
+    out, cur, inside = [], "", False
+    for i, part in enumerate(text.split("$$")):
+        if i: cur += "$$"; inside = not inside
+        if inside: cur += part; continue
+        pieces = part.split(";")
+        for p in pieces[:-1]:
+            out.append(cur + p); cur = ""
+        cur += pieces[-1]
+    out.append(cur)
+    return [s for s in out if any(l.strip() and not l.strip().startswith("--") for l in s.splitlines())]
+
+
+def _run_sql(*texts: str):
+    with closing(psycopg2.connect(os.environ["POSTGRES_CONNECTION"])) as conn:
+        conn.autocommit=True
+        with conn.cursor() as cur:
+            for text in texts:
+                for stmt in _statements(text): cur.execute(stmt)
+
+
+def prepare_samples():
+    _run_sql((_sql_dir()/"03_przygotowanie_postgres.sql").read_text(encoding="utf-8"))
+
+
+def idx_on():
+    _run_sql((_sql_dir()/"06_indeksy_postgres.sql").read_text(encoding="utf-8"))
+
+
+def idx_off():
+    _run_sql((_sql_dir()/"07_usun_indeksy_postgres.sql").read_text(encoding="utf-8"))
+
+
+def run_scenario(scenario:str, action:str="both"):
+    from benchmark.measure_postgres import wczytaj_bloki, DOMYSLNY_PLIK
+    code=scenario.strip().upper()
+    blocks=wczytaj_bloki(DOMYSLNY_PLIK)
+    if code not in blocks: raise ValueError(f"unknown: {code}")
+    if action not in ("run","restore","both"): raise ValueError("action must be run, restore or both")
+    if action in ("run","both"): _run_sql(blocks[code])
+    if action in ("restore","both") and f"{code}:P" in blocks: _run_sql(blocks[f"{code}:P"])
+    return {"scenario":code,"action":action}

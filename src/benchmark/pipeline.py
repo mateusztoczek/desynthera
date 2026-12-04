@@ -2,14 +2,16 @@ from pathlib import Path
 
 
 def run(target:str, command: str, **params):
-    if command=="measure":
-        if target not in ("postgres","postgress"): raise ValueError(f"Measurement not supported for: {target}")
-        from benchmark import measure_postgres
-        return measure_postgres.run(**params)
-    if command=="measure_call":
-        if target not in ("postgres","postgress"): raise ValueError(f"Measurement not supported for: {target}")
-        from benchmark import measure_postgres
-        return measure_postgres.run_call(**params)
+    if command in ("measure","measure_call"):
+        match target:
+            case "postgres" | "postgress":
+                from benchmark import measure_postgres as measure
+            case "mongodb":
+                from benchmark import measure_mongodb as measure
+            case _:
+                raise ValueError(f"Measurement not supported for: {target}")
+        if command=="measure": return measure.run(**params)
+        return measure.run_call(**params)
 
     match target:
         case "sqlserver":
@@ -25,14 +27,29 @@ def run(target:str, command: str, **params):
                 return sqlserver.idx_off()
             bck=sqlserver
         case "postgres" | "postgress":
-            if command=="measure":
-                from benchmark import measure_postgres
-                return measure_postgres.run(**params)
-            if command=="measure_call":
-                from benchmark import measure_postgres
-                return measure_postgres.run_call(**params)
             from benchmark.database import postgres
+
+            if command=="scenario":
+                return postgres.run_scenario(**params)
+            if command=="prepare_samples":
+                return postgres.prepare_samples()
+            if command=="idx_on":
+                return postgres.idx_on()
+            if command=="idx_off":
+                return postgres.idx_off()
             bck=postgres
+        case "mongodb":
+            from benchmark.database import mongodb
+
+            if command=="scenario":
+                return mongodb.run_scenario(**params)
+            if command=="prepare_samples":
+                return mongodb.prepare_samples()
+            if command=="idx_on":
+                return mongodb.idx_on()
+            if command=="idx_off":
+                return mongodb.idx_off()
+            bck=mongodb
         case _:
             raise ValueError(f"Not supported: {target}")
 
@@ -47,4 +64,3 @@ def run(target:str, command: str, **params):
             return bck.register_new_allergy(**params)
         case _:
             raise ValueError(f"Not supported: {command}")
-                    
