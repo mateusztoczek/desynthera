@@ -11,7 +11,8 @@ dependencies=[
     "polars>=1.0,<2.0",
     "pyarrow",
     "pyodbc",
-    "psycopg2"
+    "psycopg2",
+    "pymongo"
 ]
 
 [tool.setuptools.packages.find]
